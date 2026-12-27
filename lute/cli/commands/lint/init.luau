@@ -3,10 +3,6 @@ local files = require("./lib/files")
 local fs = require("@std/fs")
 local internalTypes = require("@self/internaltypes")
 const io = require("@std/io")
-local json = require("@std/json")
-local lint = require("@self/lint")
-local lintCore = require("@self/lintCore")
-local lsp = require("@self/lsp")
 local parseIgnores = require("./lib/parseIgnores")
 local pathLib = require("@std/path")
 local printer = require("@self/printer")
@@ -42,8 +38,6 @@ EXAMPLES:
 ]])
 end
 
-local lintString = lintCore.lintString
-
 type Job = {
 	inputFile: pathLib.Path,
 	autoFixEnabled: boolean,
@@ -63,6 +57,7 @@ local function lintPaths(
 		print("Filtering input files by gitignore")
 	end
 	local inputFiles = files.getSourceFiles(inputFilePaths, VERBOSE)
+	local lint = require("@self/lint")
 
 	if SEQUENTIAL then
 		return lint.lintSequential(inputFiles, lintRules, configData, autofixEnabled, ignoreData, VERBOSE)
@@ -139,6 +134,7 @@ local function main(...: string)
 		end
 	end
 
+	local lintCore = require("@self/lintCore")
 	const initialized, lintRules, configContextData, ignoreData, loadErrors =
 		pcall(lintCore.initialize, passedConfigVal, noDefaultLints, rulesPath, VERBOSE)
 	if not initialized then
@@ -156,10 +152,12 @@ local function main(...: string)
 			print("Auto-fix has no effect on string input.")
 		end
 
-		local violations, lintFailed = lintString(stringInput, lintRules, nil, configContextData, VERBOSE)
+		local violations, lintFailed = lintCore.lintString(stringInput, lintRules, nil, configContextData, VERBOSE)
 		local failed = loadFailed or lintFailed
 
 		if args:has("json") then
+			local json = require("@std/json")
+			local lsp = require("@self/lsp")
 			local diagnostics = tableext.map(violations, lsp.diagnostic)
 			output(json.serialize(diagnostics :: json.Array, true))
 			if failed then
@@ -199,6 +197,8 @@ local function main(...: string)
 		local failed = loadFailed or lintFailed
 
 		if args:has("json") then
+			local json = require("@std/json")
+			local lsp = require("@self/lsp")
 			output(json.serialize(lsp.workspaceDiagnosticReport(allViolations) :: json.Object, true))
 			if failed then
 				process.exit(EXIT_LINT_FAILED)

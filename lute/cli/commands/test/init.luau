@@ -9,9 +9,7 @@ local vm = require("@lute/vm")
 local testtypes = require("@std/test/types")
 local reporter = require("@self/reporter")
 local test = require("@std/test")
-local snaprunner = require("@self/snap/runner")
 local tableext = require("@std/tableext")
-local updater = require("@self/snap/updater")
 
 local function loadtests(testfiles: { path.Path })
 	-- Load all test files first
@@ -128,6 +126,8 @@ local function runsnapshots(searchpaths: { string }, update: boolean, interactiv
 		return
 	end
 
+	local snaprunner = require("@self/snap/runner")
+	local updater = require("@self/snap/updater")
 	local result = snaprunner.runsnapshots(files)
 	reporter.snap(result)
 	updater.updatesnapshot(result, update, interactive)

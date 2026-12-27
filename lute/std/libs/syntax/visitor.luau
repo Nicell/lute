@@ -92,14 +92,14 @@ export type CreateOptions = {
 	visitOnEnd: boolean?,
 }
 
-local function alwaysVisit(...: types.CstNode)
+local function alwaysVisit(...: unknown)
 	return true
 end
 
 local defaultVisitor: Visitor = {
 	visitStat = alwaysVisit,
 	visitStatBlock = alwaysVisit,
-	visitStatBlockEnd = alwaysVisit :: (types.CstNode) -> (),
+	visitStatBlockEnd = alwaysVisit :: (unknown) -> (),
 	visitStatDo = alwaysVisit,
 	visitStatIf = alwaysVisit,
 	visitStatWhile = alwaysVisit,
@@ -108,13 +108,13 @@ local defaultVisitor: Visitor = {
 	visitStatContinue = alwaysVisit,
 	visitStatReturn = alwaysVisit,
 	visitStatLocalDeclaration = alwaysVisit,
-	visitStatLocalDeclarationEnd = alwaysVisit :: (types.CstNode) -> (),
+	visitStatLocalDeclarationEnd = alwaysVisit :: (unknown) -> (),
 	visitStatConstDeclaration = alwaysVisit,
-	visitStatConstDeclarationEnd = alwaysVisit :: (types.CstNode) -> (),
+	visitStatConstDeclarationEnd = alwaysVisit :: (unknown) -> (),
 	visitStatFor = alwaysVisit,
-	visitStatForEnd = alwaysVisit :: (types.CstNode) -> (),
+	visitStatForEnd = alwaysVisit :: (unknown) -> (),
 	visitStatForIn = alwaysVisit,
-	visitStatForInEnd = alwaysVisit :: (types.CstNode) -> (),
+	visitStatForInEnd = alwaysVisit :: (unknown) -> (),
 	visitStatAssign = alwaysVisit,
 	visitStatCompoundAssign = alwaysVisit,
 	visitStatFunction = alwaysVisit,
@@ -128,16 +128,16 @@ local defaultVisitor: Visitor = {
 	visitExprConstantString = alwaysVisit,
 	visitExprConstantBool = alwaysVisit,
 	visitExprConstantNumber = alwaysVisit,
-	visitExprEnd = alwaysVisit :: (types.CstNode) -> (),
+	visitExprEnd = alwaysVisit :: (unknown) -> (),
 	visitExprLocal = alwaysVisit,
 	visitExprGlobal = alwaysVisit,
 	visitExprCall = alwaysVisit,
 	visitExprUnary = alwaysVisit,
 	visitExprBinary = alwaysVisit,
 	visitExprFunction = alwaysVisit,
-	visitExprFunctionEnd = alwaysVisit :: (types.CstNode) -> (),
+	visitExprFunctionEnd = alwaysVisit :: (unknown) -> (),
 	visitExprInstantiate = alwaysVisit,
-	visitTableExprItem = alwaysVisit :: (types.CstTableExprItem) -> boolean,
+	visitTableExprItem = alwaysVisit,
 	visitExprTable = alwaysVisit,
 	visitExprIndexName = alwaysVisit,
 	visitExprIndexExpr = alwaysVisit,
@@ -157,7 +157,7 @@ local defaultVisitor: Visitor = {
 	visitTypeUnion = alwaysVisit,
 	visitTypeIntersection = alwaysVisit,
 	visitTypeArray = alwaysVisit,
-	visitTableTypeItem = alwaysVisit :: (types.CstTableTypeItem) -> boolean,
+	visitTableTypeItem = alwaysVisit,
 	visitTypeTable = alwaysVisit,
 	visitTypeFunction = alwaysVisit,
 
