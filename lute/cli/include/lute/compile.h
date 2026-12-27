@@ -89,6 +89,7 @@ struct LuteExecutable
     LuteExecutable(const std::string& luteRuntimePath, LuteReporter& reporter);
 
     bool create(const std::string& outputPath, LuteExePayload& payload);
+    bool create(const std::string& outputPath, const LuteEncodeResult& encoded);
     std::optional<LuteExePayload> extract();
 
     std::string executablePath;

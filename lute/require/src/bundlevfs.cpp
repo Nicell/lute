@@ -24,8 +24,7 @@ std::string getConfigPathFromBundlePath(const std::string& path)
 } // namespace
 
 BundleVfs::BundleVfs(Luau::DenseHashMap<std::string, std::string> luauConfigFiles, Luau::DenseHashMap<std::string, std::string> bundleMap)
-    : filePathToBytecode(std::move(bundleMap))
-    , luauConfigFiles(std::move(luauConfigFiles))
+    : files(std::make_shared<Files>(Files{std::move(bundleMap), std::move(luauConfigFiles)}))
 {
 }
 
@@ -86,13 +85,13 @@ NavigationStatus BundleVfs::resetToPath(const std::string& path)
         modulePath = ModulePath::create(
             "@bundle",
             "",
-            [this](const std::string& p)
+            [files = files](const std::string& p)
             {
-                return isBundleModule(filePathToBytecode, p);
+                return isBundleModule(files->filePathToBytecode, p);
             },
-            [this](const std::string& p)
+            [files = files](const std::string& p)
             {
-                return isBundleDirectory(filePathToBytecode, p);
+                return isBundleDirectory(files->filePathToBytecode, p);
             }
         );
         return modulePath ? NavigationStatus::Success : NavigationStatus::NotFound;
@@ -118,13 +117,13 @@ NavigationStatus BundleVfs::resetToPath(const std::string& path)
     modulePath = ModulePath::create(
         "@bundle",
         filePath,
-        [this](const std::string& p)
+        [files = files](const std::string& p)
         {
-            return isBundleModule(filePathToBytecode, p);
+            return isBundleModule(files->filePathToBytecode, p);
         },
-        [this](const std::string& p)
+        [files = files](const std::string& p)
         {
-            return isBundleDirectory(filePathToBytecode, p);
+            return isBundleDirectory(files->filePathToBytecode, p);
         }
     );
 
@@ -145,7 +144,7 @@ NavigationStatus BundleVfs::toChild(const std::string& name)
 
 bool BundleVfs::isModulePresent() const
 {
-    return isBundleModule(filePathToBytecode, getIdentifier());
+    return isBundleModule(files->filePathToBytecode, getIdentifier());
 }
 
 std::string BundleVfs::getIdentifier() const
@@ -164,7 +163,7 @@ std::optional<std::string> BundleVfs::getContents(const std::string& path) const
         lookupPath = path.substr(kBundlePrefixPath.size());
 
     // Try direct lookup
-    const std::string* value = filePathToBytecode.find(lookupPath);
+    const std::string* value = files->filePathToBytecode.find(lookupPath);
     if (value != nullptr)
         return *value;
 
@@ -178,8 +177,8 @@ ConfigStatus BundleVfs::getConfigStatus() const
     const std::string luaurcPath = getConfigPathFromBundlePath(modulePath->getPotentialConfigPath(".luaurc"));
     const std::string luauConfigPath = getConfigPathFromBundlePath(modulePath->getPotentialConfigPath(".config.luau"));
 
-    const bool luaurcExists = luauConfigFiles.find(luaurcPath) != nullptr;
-    const bool luauConfigExists = luauConfigFiles.find(luauConfigPath) != nullptr;
+    const bool luaurcExists = files->luauConfigFiles.find(luaurcPath) != nullptr;
+    const bool luauConfigExists = files->luauConfigFiles.find(luauConfigPath) != nullptr;
 
     if (luaurcExists && luauConfigExists)
         return ConfigStatus::Ambiguous;
@@ -207,7 +206,7 @@ std::optional<std::string> BundleVfs::getConfig() const
 
     const std::string configPath = getConfigPathFromBundlePath(modulePath->getPotentialConfigPath(configName));
 
-    const std::string* configContent = luauConfigFiles.find(configPath);
+    const std::string* configContent = files->luauConfigFiles.find(configPath);
     if (configContent != nullptr)
         return *configContent;
 

@@ -1,5 +1,9 @@
 #include "lute/require.h"
 
+#ifdef LUTE_PRECOMPILE_BUILTINS
+#include "lute/builtin.h"
+#endif
+
 #include "lute/common.h"
 #include "lute/lutevfs.h"
 #include "lute/modulepath.h"
@@ -15,6 +19,7 @@
 #include "lualib.h"
 
 #include <string>
+#include <utility>
 
 static luarequire_WriteResult write(std::optional<std::string> contents, char* buffer, size_t bufferSize, size_t* sizeOut)
 {
@@ -160,6 +165,30 @@ static std::string describeModuleFailure(lua_State* ML, int status, const std::s
     return "unknown error while running module";
 }
 
+// Keep the source and bytecode alive only through luau_load. A resumed module
+// can immediately require another module and repeat this for the full import chain.
+static int loadModule(lua_State* L, lua_State* ML, RequireCtx* reqCtx, const char* loadname, const char* chunkname)
+{
+    std::optional<std::string> contents = reqCtx->vfs->getContents(L, loadname);
+    if (!contents)
+        luaL_error(L, "could not read file '%s'", loadname);
+
+    if (reqCtx->vfs->isPrecompiled())
+        return luau_load(ML, chunkname, contents->data(), contents->size(), 0);
+
+#ifdef LUTE_PRECOMPILE_BUILTINS
+    if (!reqCtx->onChunkLoad)
+    {
+        if (auto builtin = getBuiltinBytecode(loadname, *contents, reqCtx->compileOptions))
+            return luau_load(ML, chunkname, builtin->data(), builtin->size(), 0);
+    }
+#endif
+
+    std::string bytecode = Luau::compile(*contents, reqCtx->compileOptions);
+
+    return luau_load(ML, chunkname, bytecode.data(), bytecode.size(), 0);
+}
+
 static int load(lua_State* L, void* ctx, const char* path, const char* chunkname, const char* loadname)
 {
     // Lute modules are built-in and don't need to be compiled or executed.
@@ -182,14 +211,8 @@ static int load(lua_State* L, void* ctx, const char* path, const char* chunkname
     luaL_sandboxthread(ML);
 
     RequireCtx* reqCtx = static_cast<RequireCtx*>(ctx);
-    std::optional<std::string> contents = reqCtx->vfs->getContents(L, loadname);
-    if (!contents)
-        luaL_error(L, "could not read file '%s'", loadname);
-
-    // now we can compile & run module on the new thread
-    std::string bytecode = reqCtx->vfs->isPrecompiled() ? *contents : Luau::compile(*contents, reqCtx->compileOptions);
     bool errored = true;
-    if (luau_load(ML, chunkname, bytecode.data(), bytecode.size(), 0) == 0)
+    if (loadModule(L, ML, reqCtx, loadname, chunkname) == 0)
     {
         // if debug level == 2, we should not do native compilation even if that's flagged as allowed
         if (reqCtx->compileOptions.debugLevel < 2)
