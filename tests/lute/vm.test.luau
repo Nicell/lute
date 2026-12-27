@@ -54,6 +54,10 @@ test.suite("LuteVmSuite", function(suite)
                 assert(result.std_test_consistent())
                 assert(result.lute_vm_exists())
                 assert(result.lute_vm_consistent())
+                for i = 1, 1000 do
+                    assert(result.std_test_consistent())
+                end
+                print("all replies received")
             ]]
 			)
 			fs.close(handle)
@@ -61,6 +65,8 @@ test.suite("LuteVmSuite", function(suite)
 
 		local result = process.run({ path.format(process.execPath()), path.format(parent_vm) })
 		assert.eq(result.exitcode, 0)
+		-- A missed final continuation can end the parent process with a successful exit code.
+		assert.strContains(result.stdout, "all replies received")
 
 		fs.remove(child_vm)
 		fs.remove(parent_vm)

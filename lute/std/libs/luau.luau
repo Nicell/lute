@@ -9,9 +9,6 @@ local parser = require("@lute/syntax/parser")
 
 local fs = require("@lute/fs")
 local path = require("@std/path")
-local query = require("@std/syntax/query")
-local utils = require("@std/syntax/utils")
-local printer = require("@std/syntax/printer")
 
 local luau = {}
 
@@ -78,6 +75,9 @@ function luau.requires(filePath: path.Pathlike): { RequireNode }
 
 	local cst = parser.parse(source)
 
+	local printer = require("@std/syntax/printer")
+	local query = require("@std/syntax/query")
+	local utils = require("@std/syntax/utils")
 	local requireCalls = query.findAllFromRoot(cst, utils.isRequireCall)
 
 	return requireCalls:mapToArray(function(call: cst.CstExprCall): RequireNode?

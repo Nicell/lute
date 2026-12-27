@@ -89,7 +89,9 @@ bool Runtime::hasWork()
     // Unfortunately, we do currently have some places where we add/release
     // tokens that don't correspond to libuv activity, so for now we keep both.
     // uv_ref/unref could be used to patch tokens into the libuv loop itself.
-    return hasContinuations() || hasThreads() || activeTokens.load() != 0 || uv_loop_alive(getEventLoop());
+    // A completing token queues its continuation before decrementing the
+    // count. Check the count first so we cannot miss both during that handoff.
+    return activeTokens.load() != 0 || hasContinuations() || hasThreads() || uv_loop_alive(getEventLoop());
 }
 
 RuntimeStep Runtime::runOnce()
