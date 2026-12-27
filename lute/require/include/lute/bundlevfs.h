@@ -5,6 +5,7 @@
 #include "Luau/DenseHash.h"
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -26,7 +27,12 @@ public:
     std::optional<std::string> getConfig() const;
 
 private:
-    const Luau::DenseHashMap<std::string, std::string> filePathToBytecode;
-    const Luau::DenseHashMap<std::string, std::string> luauConfigFiles;
+    // All contexts see the same immutable files, but navigate independently.
+    struct Files
+    {
+        Luau::DenseHashMap<std::string, std::string> filePathToBytecode;
+        Luau::DenseHashMap<std::string, std::string> luauConfigFiles;
+    };
+    std::shared_ptr<const Files> files;
     std::optional<ModulePath> modulePath;
 };

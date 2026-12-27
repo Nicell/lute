@@ -1,5 +1,9 @@
 #include "lute/climain.h"
 
+#ifdef LUTE_PRECOMPILE_BUILTINS
+#include "lute/builtin.h"
+#endif
+
 #include "lute/clicommands.h"
 #include "lute/compile.h"
 #include "lute/fileutils.h"
@@ -201,6 +205,7 @@ static bool runFile(
     std::string chunkname = "@" + normalizePath(name);
 
     std::string bytecode = Luau::compile(*source, copts());
+    source.reset();
 
     return runBytecode(runtime, bytecode, chunkname, program_argc, program_argv, reporter, profileOptions);
 }
@@ -684,7 +689,7 @@ int handleCompileCommand(int argc, char** argv, int argOffset, LuteReporter& rep
 
     // Create the executable with embedded payload
     LuteExecutable executable{*exePath, reporter};
-    if (!executable.create(outputPath, payload))
+    if (!executable.create(outputPath, *encodeResult))
     {
         reporter.reportError("Error: Failed to create executable.");
         return 1;
@@ -717,6 +722,11 @@ int handleCliCommand(CliCommandResult result, int program_argc, char** program_a
     Runtime runtime{reporter, MountTable{RuntimeSharedState::get()}};
     setupCliCommandState(runtime, setupVersionLibrary);
 
+#ifdef LUTE_PRECOMPILE_BUILTINS
+    if (auto bytecode = getBuiltinBytecode(result.path, result.contents, copts()))
+        return runtime.runBytecode(*bytecode, "@" + result.path, program_argc, program_argv) ? 0 : 1;
+#endif
+
     return runtime.runSource(std::string(result.contents), copts(), "@" + result.path, program_argc, program_argv) ? 0 : 1;
 }
 
@@ -744,12 +754,13 @@ int cliMain(int argc, char** argv, LuteReporter& reporter)
     {
         Runtime runtime{reporter, MountTable{RuntimeSharedState::get()}};
 
-        setupBundleState(runtime, payload->luauConfigFiles, payload->filePathToBytecode);
-        std::string entryPoint = payload->entryPointPath;
-        auto entryModule = payload->filePathToBytecode.find(entryPoint);
-        if (entryModule != nullptr)
+        const std::string& entryPoint = payload->entryPointPath;
+        if (const auto* entryModule = payload->filePathToBytecode.find(entryPoint))
         {
-            bool success = runBytecode(runtime, *entryModule, "@@bundle/" + entryPoint, argc, argv, reporter);
+            // Keep just this module while transferring the maps to the VFS.
+            std::string bytecode = *entryModule;
+            setupBundleState(runtime, std::move(payload->luauConfigFiles), std::move(payload->filePathToBytecode));
+            bool success = runBytecode(runtime, bytecode, "@@bundle/" + entryPoint, argc, argv, reporter);
             return success ? 0 : 1;
         }
     }

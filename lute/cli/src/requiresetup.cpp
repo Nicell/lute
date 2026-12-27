@@ -97,11 +97,7 @@ static void* createPkgRunRequireContext(
     return ctx;
 }
 
-static void* createBundleRequireContext(
-    lua_State* L,
-    Luau::DenseHashMap<std::string, std::string> luauConfigFiles,
-    Luau::DenseHashMap<std::string, std::string> bundleMap
-)
+static void* createBundleRequireContext(lua_State* L, const BundleVfs& bundle)
 {
     void* ctx = lua_newuserdatadtor(
         L,
@@ -114,7 +110,7 @@ static void* createBundleRequireContext(
 
     if (!ctx)
         luaL_error(L, "unable to allocate RequireCtx");
-    ctx = new (ctx) RequireCtx{std::make_unique<RequireVfs>(getRuntime(L)->mounts, BundleVfs{std::move(luauConfigFiles), std::move(bundleMap)})};
+    ctx = new (ctx) RequireCtx{std::make_unique<RequireVfs>(getRuntime(L)->mounts, bundle)};
 
     // Store RequireCtx in the registry to keep it alive for the lifetime of
     // this lua_State. Memory address is used as a key to avoid collisions.
@@ -125,6 +121,19 @@ static void* createBundleRequireContext(
     return ctx;
 }
 
+static void configureCliState(lua_State* L)
+{
+#ifdef LUTE_COMPACT_HEAP
+    // Collect more often in the CLI. Leave independent child VMs and other
+    // Luau hosts at their defaults. Weak references may expire sooner.
+    lua_gc(L, LUA_GCSETGOAL, 150);
+    lua_gc(L, LUA_GCSETSTEPMUL, 250);
+#endif
+
+    if (Luau::CodeGen::isSupported())
+        Luau::CodeGen::create(L);
+}
+
 lua_State* setupRunState(Runtime& runtime, std::function<void(lua_State*)> preSandboxInit)
 {
     runtime.requireContextFactory = createRunRequireContext;
@@ -133,8 +142,7 @@ lua_State* setupRunState(Runtime& runtime, std::function<void(lua_State*)> preSa
         runtime,
         [preSandboxInit = std::move(preSandboxInit)](lua_State* L)
         {
-            if (Luau::CodeGen::isSupported())
-                Luau::CodeGen::create(L);
+            configureCliState(L);
 
             luaopen_require(L, requireConfigInit, createRunRequireContext(L));
             if (preSandboxInit)
@@ -151,8 +159,7 @@ lua_State* setupCliCommandState(Runtime& runtime, std::function<void(lua_State*)
         runtime,
         [preSandboxInit = std::move(preSandboxInit)](lua_State* L)
         {
-            if (Luau::CodeGen::isSupported())
-                Luau::CodeGen::create(L);
+            configureCliState(L);
 
             luaopen_require(L, requireConfigInit, createCliCommandRequireContext(L));
             if (preSandboxInit)
@@ -183,19 +190,12 @@ lua_State* setupPkgRunState(
         runtime,
         [&factory = runtime.requireContextFactory](lua_State* L)
         {
-            if (Luau::CodeGen::isSupported())
-                Luau::CodeGen::create(L);
+            configureCliState(L);
 
             luaopen_require(L, requireConfigInit, factory(L));
         }
     );
 }
-
-struct BundleData
-{
-    Luau::DenseHashMap<std::string, std::string> luauConfigFiles;
-    Luau::DenseHashMap<std::string, std::string> bundleMap;
-};
 
 lua_State* setupBundleState(
     Runtime& runtime,
@@ -203,18 +203,16 @@ lua_State* setupBundleState(
     Luau::DenseHashMap<std::string, std::string> bundleMap
 )
 {
-    std::shared_ptr<BundleData> bundleData = std::make_shared<BundleData>(BundleData{std::move(luauConfigFiles), std::move(bundleMap)});
-    runtime.requireContextFactory = [bundleData = std::move(bundleData)](lua_State* L) -> void*
+    runtime.requireContextFactory = [bundle = BundleVfs{std::move(luauConfigFiles), std::move(bundleMap)}](lua_State* L) -> void*
     {
-        return createBundleRequireContext(L, bundleData->luauConfigFiles, bundleData->bundleMap);
+        return createBundleRequireContext(L, bundle);
     };
 
     return setupState(
         runtime,
         [&factory = runtime.requireContextFactory](lua_State* L)
         {
-            if (Luau::CodeGen::isSupported())
-                Luau::CodeGen::create(L);
+            configureCliState(L);
 
             luaopen_require(L, requireConfigInit, factory(L));
         }

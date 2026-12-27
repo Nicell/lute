@@ -468,7 +468,10 @@ TEST_CASE_FIXTURE(LuteFixture, "luteexecutable_extract_preserves_original_execut
 
     // Create dummy executable with specific content
     std::string dummyExePath = joinPaths(luteProjectRoot, "tests/temp_dummy_exe_preserve");
-    std::string originalExeContent = "ORIGINAL_EXE_CONTENT_12345";
+    // Exercise multiple complete stream buffers and a partial final one.
+    std::string originalExeContent(2 * 1024 * 1024 + 17, '\0');
+    originalExeContent.replace(65532, 8, "LUTEBYTE");
+    originalExeContent.back() = 'Z';
     {
         std::ofstream dummyExe(dummyExePath, std::ios::binary);
         REQUIRE(dummyExe.is_open());
@@ -499,6 +502,29 @@ TEST_CASE_FIXTURE(LuteFixture, "luteexecutable_extract_preserves_original_execut
     // Clean up
     std::remove(dummyExePath.c_str());
     std::remove(outputExePath.c_str());
+}
+
+TEST_CASE_FIXTURE(LuteFixture, "luteexecutable_rejects_same_file")
+{
+    std::string root = getLuteProjectRootAbsolute();
+    std::string source = joinPaths(root, "tests/src/staticrequires/main.luau");
+    std::string host = joinPaths(root, "tests/temp_exe_same_file");
+    {
+        std::ofstream file(host, std::ios::binary);
+        file << "intact";
+        REQUIRE(file.good());
+    }
+
+    LuteExePayload payload{getReporter()};
+    payload.add(source, source);
+    LuteExecutable executable{host, getReporter()};
+    CHECK_FALSE(executable.create(host, payload));
+    std::ifstream file(host, std::ios::binary);
+    std::string content;
+    std::getline(file, content);
+    CHECK(content == "intact");
+    file.close();
+    std::remove(host.c_str());
 }
 
 TEST_CASE_FIXTURE(LuteFixture, "compile_command_e2e")

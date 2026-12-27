@@ -7,9 +7,18 @@
 #include "zlib.h"
 
 #include <cstring>
+#ifdef __APPLE__
+#include <copyfile.h>
+#include <cstdio>
+#include <memory>
+#include <unistd.h>
+#else
+#include <filesystem>
+#endif
 #include <fstream>
 #include <string>
 #include <type_traits>
+#include <utility>
 
 #ifndef _WIN32
 #include <sys/stat.h>
@@ -99,9 +108,6 @@ std::optional<LuteEncodeResult> LuteExePayload::encode()
             return std::nullopt;
         }
 
-        // Store bytecode with bundle path (rooted path)
-        filePathToBytecode[bundlePath] = bytecode;
-
         // Append path_length field (uint32_t, 4 bytes) - use bundle path
         uint32_t pathLength = static_cast<uint32_t>(bundlePath.size());
         uncompressedBundle.append(reinterpret_cast<const char*>(&pathLength), sizeof(uint32_t));
@@ -115,6 +121,7 @@ std::optional<LuteEncodeResult> LuteExePayload::encode()
 
         // Append bytecode_data field (variable length)
         uncompressedBundle.append(bytecode);
+        filePathToBytecode[bundlePath] = std::move(bytecode);
     }
 
     // Step 2: Compress the bundled bytecode using zlib
@@ -122,11 +129,13 @@ std::optional<LuteEncodeResult> LuteExePayload::encode()
 
     // Calculate maximum possible compressed size
     uLong compressedSize = compressBound(uncompressedSize);
-    std::vector<Bytef> compressedData(compressedSize);
+    // Write directly into the payload, leaving room for the trailer.
+    constexpr size_t fixed = 2 * sizeof(uint64_t) + 2 * sizeof(uint32_t) + MAGIC_FLAG_SIZE;
+    result.payload.resize(compressedSize + fixed + entryPointPath.size());
 
     // Compress with maximum compression level
     int compressResult = compress2(
-        compressedData.data(),                                     // destination buffer
+        reinterpret_cast<Bytef*>(result.payload.data()),            // destination buffer
         &compressedSize,                                           // in/out: buffer size / actual compressed size
         reinterpret_cast<const Bytef*>(uncompressedBundle.data()), // source data
         uncompressedSize,                                          // source size
@@ -138,18 +147,7 @@ std::optional<LuteEncodeResult> LuteExePayload::encode()
         reporter.formatError("Encode failed: Compression error (zlib error %d)", compressResult);
         return std::nullopt;
     }
-    result.payload.clear();
-    size_t totalBytes = compressedSize            // Size of compressed data
-                        + sizeof(uint64_t)        // Length of compressed data (uint64_t)
-                        + sizeof(uint64_t)        // Lengths of uncompressed data (uint64_t)
-                        + sizeof(uint32_t)        // Number of modules(files) in the bundle (uint32_t)
-                        + entryPointPath.length() // Module entry point path length
-                        + sizeof(uint32_t)        // Length of entry point field
-                        + MAGIC_FLAG_SIZE;        // LUTEBYTE - the magic flag that tells us to decode the bundled modules
-    result.payload.reserve(totalBytes);
-    // Step 3: Append the metadata needed
-    // Append compressed_data field (variable length, compressedSize bytes)
-    result.payload.append(reinterpret_cast<const char*>(compressedData.data()), compressedSize);
+    result.payload.resize(compressedSize);
 
     // Append compressed_size field (uint64_t, 8 bytes)
     uint64_t compressedSizeField = compressedSize;
@@ -362,7 +360,7 @@ bool LuteExePayload::parseFromDecompressedBundle(std::string_view decompressedBu
         offset += luaurcLength;
 
         // Store in map
-        luauConfigFiles[configPath] = luaurcContent;
+        luauConfigFiles[configPath] = std::move(luaurcContent);
     }
 
     // Step 3: Read bytecode compiled scripts
@@ -411,7 +409,7 @@ bool LuteExePayload::parseFromDecompressedBundle(std::string_view decompressedBu
         offset += bytecodeSize;
 
         // Store in map
-        filePathToBytecode[filePath] = bytecode;
+        filePathToBytecode[filePath] = std::move(bytecode);
     }
 
     return true;
@@ -430,33 +428,72 @@ LuteExecutable::LuteExecutable(const std::string& luteRuntimePath, LuteReporter&
 
 bool LuteExecutable::create(const std::string& outputPath, LuteExePayload& payload)
 {
-    // Read the current executable (lute runtime)
-    std::ifstream sourceExe(executablePath, std::ios::binary | std::ios::ate);
+    auto encoded = payload.encode();
+    if (!encoded)
+    {
+        reporter.reportError("Error: Failed to encode payload");
+        return false;
+    }
+
+    return create(outputPath, *encoded);
+}
+
+bool LuteExecutable::create(const std::string& outputPath, const LuteEncodeResult& encoded)
+{
+#ifdef __APPLE__
+    // Copy bytes only. Copying permissions from a read-only installation
+    // would prevent appending the payload to an otherwise writable output.
+    using File = std::unique_ptr<FILE, decltype(&fclose)>;
+    File host(fopen(executablePath.c_str(), "rb"), fclose);
+    if (!host)
+    {
+        reporter.formatError("Error: Failed to read executable '%s'", executablePath.c_str());
+        return false;
+    }
+
+    // Append mode creates a new file without truncating an existing one.
+    // Check the open descriptors before replacing any bytes.
+    File output(fopen(outputPath.c_str(), "ab"), fclose);
+    struct stat src{}, dst{};
+    if (!output || fstat(fileno(host.get()), &src) || fstat(fileno(output.get()), &dst) || !S_ISREG(dst.st_mode) ||
+        (src.st_dev == dst.st_dev && src.st_ino == dst.st_ino))
+    {
+        reporter.formatError("Error: Failed to create output file '%s'", outputPath.c_str());
+        return false;
+    }
+
+    int fd = fileno(output.get());
+    if (ftruncate(fd, 0) || fcopyfile(fileno(host.get()), fd, nullptr, COPYFILE_DATA) ||
+        fwrite(encoded.payload.data(), 1, encoded.payload.size(), output.get()) != encoded.payload.size() ||
+        fflush(output.get()) || fchmod(fd, S_IRWXU | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH))
+    {
+        reporter.formatError("Error: Failed to write output file '%s'", outputPath.c_str());
+        return false;
+    }
+
+    if (fclose(output.release()) != 0)
+    {
+        reporter.formatError("Error: Failed to write output file '%s'", outputPath.c_str());
+        return false;
+    }
+    return true;
+#else
+    // Stream directly from the host executable. Never open the same file
+    // for truncation, even when named through a hard link or symlink.
+    std::ifstream sourceExe(executablePath, std::ios::binary);
     if (!sourceExe)
     {
         reporter.formatError("Error: Failed to read executable '%s'", executablePath.c_str());
         return false;
     }
 
-    std::streampos exeSize = sourceExe.tellg();
-    if (exeSize < 0)
-        return false;
-
-    sourceExe.seekg(0, std::ios::beg);
-    std::vector<char> exeData(exeSize);
-    if (!sourceExe.read(exeData.data(), exeSize))
-        return false;
-
-    // Encode the payload
-    std::optional<LuteEncodeResult> encodeResult = payload.encode();
-
-    if (!encodeResult)
+    std::error_code ec;
+    if ((std::filesystem::exists(outputPath, ec) && std::filesystem::equivalent(executablePath, outputPath, ec)) || ec)
     {
-        reporter.reportError("Error: Failed to encode payload");
+        reporter.formatError("Error: Failed to create output file '%s'", outputPath.c_str());
         return false;
     }
 
-    // Write output file: executable + payload
     std::ofstream outputFile(outputPath, std::ios::binary);
     if (!outputFile)
     {
@@ -464,11 +501,24 @@ bool LuteExecutable::create(const std::string& outputPath, LuteExePayload& paylo
         return false;
     }
 
-    // Write original executable
-    outputFile.write(exeData.data(), exeData.size());
+    char buffer[64 * 1024];
+    while (sourceExe.read(buffer, sizeof(buffer)) || sourceExe.gcount() > 0)
+    {
+        if (!outputFile.write(buffer, sourceExe.gcount()))
+            break;
+    }
 
-    // Write encoded payload
-    outputFile.write(encodeResult->payload.data(), encodeResult->payload.size());
+    if (!sourceExe.eof() || sourceExe.bad() || !outputFile.write(encoded.payload.data(), encoded.payload.size()))
+    {
+        reporter.formatError("Error: Failed to write output file '%s'", outputPath.c_str());
+        return false;
+    }
+    outputFile.close();
+    if (!outputFile)
+    {
+        reporter.formatError("Error: Failed to write output file '%s'", outputPath.c_str());
+        return false;
+    }
 
     // Set executable permissions (using libuv's permission constants)
 #ifndef _WIN32
@@ -476,6 +526,30 @@ bool LuteExecutable::create(const std::string& outputPath, LuteExePayload& paylo
 #endif
 
     return true;
+#endif
+}
+
+// The footer stores the path length after the path and the compressed
+// length just before the other fixed fields. Bound both against the file
+// before subtracting. On a malformed footer, preserve decode's diagnostics.
+static std::streamoff payloadOffset(std::ifstream& input, std::streamoff size)
+{
+    constexpr std::streamoff fixedSize = MAGIC_FLAG_SIZE + 2 * sizeof(uint32_t) + 2 * sizeof(uint64_t);
+    if (size < fixedSize)
+        return 0;
+
+    uint32_t pathLength;
+    input.seekg(size - std::streamoff(MAGIC_FLAG_SIZE + sizeof(pathLength)));
+    if (!input.read(reinterpret_cast<char*>(&pathLength), sizeof(pathLength)) || pathLength > size - fixedSize)
+        return 0;
+
+    std::streamoff metadata = size - fixedSize - pathLength;
+    uint64_t compressedSize;
+    input.seekg(metadata);
+    if (!input.read(reinterpret_cast<char*>(&compressedSize), sizeof(compressedSize)) || compressedSize > uint64_t(metadata))
+        return 0;
+
+    return metadata - std::streamoff(compressedSize);
 }
 
 std::optional<LuteExePayload> LuteExecutable::extract()
@@ -505,10 +579,14 @@ std::optional<LuteExePayload> LuteExecutable::extract()
     if (memcmp(magicBuffer, MAGIC_FLAG, MAGIC_FLAG_SIZE) != 0)
         return std::nullopt;
 
-    // Magic flag found, now read entire file
-    exeFile.seekg(0, std::ios::beg);
-    std::vector<char> fileData(fileSize);
-    if (!exeFile.read(fileData.data(), fileSize))
+    std::streamoff offset = payloadOffset(exeFile, fileSize);
+    std::streamoff length = std::streamoff(fileSize) - offset;
+    if (!exeFile || uint64_t(length) > SIZE_MAX)
+        return std::nullopt;
+
+    exeFile.seekg(offset);
+    std::vector<char> fileData(static_cast<size_t>(length));
+    if (!exeFile.read(fileData.data(), length))
         return std::nullopt;
 
     // Decode the payload
@@ -516,5 +594,5 @@ std::optional<LuteExePayload> LuteExecutable::extract()
     if (!decodedPayload)
         return std::nullopt;
 
-    return decodedPayload->payload;
+    return std::move(decodedPayload->payload);
 }

@@ -1,6 +1,17 @@
+#include "lute/bundlevfs.h"
 #include "lute/climain.h"
 #include "lute/fileutils.h"
 #include "lute/uvutils.h"
+
+#ifdef LUTE_PRECOMPILE_BUILTINS
+#include "lute/builtin.h"
+#include "lute/clicommands.h"
+#include "lute/luauflags.h"
+
+#include "Luau/Common.h"
+
+#include <vector>
+#endif
 
 #include "Luau/FileUtils.h"
 
@@ -13,6 +24,57 @@
 #include "lutefixture.h"
 #include "luteprojectroot.h"
 
+
+#ifdef LUTE_PRECOMPILE_BUILTINS
+TEST_CASE("require_builtin_matches_cli_compiler")
+{
+    auto command = getCliCommand("lint");
+    REQUIRE(command.has_value());
+
+    std::vector<Luau::FValue<bool>*> disabled;
+    for (auto* flag = Luau::FValue<bool>::list; flag; flag = flag->next)
+        if (!flag->value)
+            disabled.push_back(flag);
+    setLuauFlags();
+
+    auto options = copts();
+    auto cached = getBuiltinBytecode(command->path, command->contents, options);
+    auto compiled = Luau::compile(std::string(command->contents), options);
+    auto changed = getBuiltinBytecode(command->path, "return 42", options);
+    options.debugLevel = 2;
+    auto debug = getBuiltinBytecode(command->path, command->contents, options);
+
+    for (auto* flag : disabled)
+        flag->value = false;
+    REQUIRE(cached.has_value());
+    CHECK(*cached == compiled);
+    CHECK_FALSE(changed.has_value());
+    CHECK_FALSE(debug.has_value());
+}
+#endif
+
+TEST_CASE("require_bundle_independent_navigation")
+{
+    Luau::DenseHashMap<std::string, std::string> configs{""};
+    Luau::DenseHashMap<std::string, std::string> modules{""};
+    configs[".luaurc"] = "{}";
+    modules["first.luau"] = "one";
+    modules["second.luau"] = "two";
+    BundleVfs first{configs, modules};
+    BundleVfs second = first;
+
+    REQUIRE(first.resetToPath("@bundle/first.luau") == NavigationStatus::Success);
+    REQUIRE(second.resetToPath("@bundle/second.luau") == NavigationStatus::Success);
+    CHECK(first.getIdentifier() == "@bundle/first.luau");
+    CHECK(second.getIdentifier() == "@bundle/second.luau");
+    CHECK(first.getContents(first.getIdentifier()) == "one");
+    CHECK(second.getContents(second.getIdentifier()) == "two");
+    CHECK_FALSE(first.getContents("@bundle/absent.luau").has_value());
+    REQUIRE(first.toParent() == NavigationStatus::Success);
+    CHECK(second.getIdentifier() == "@bundle/second.luau");
+    CHECK(first.getConfigStatus() == ConfigStatus::PresentJson);
+    CHECK(first.getConfig() == "{}");
+}
 
 TEST_CASE_FIXTURE(CliRuntimeFixture, "require_exists")
 {
