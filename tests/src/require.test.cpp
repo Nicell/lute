@@ -55,8 +55,8 @@ TEST_CASE("require_builtin_matches_cli_compiler")
 
 TEST_CASE("require_bundle_independent_navigation")
 {
-    Luau::DenseHashMap<std::string, std::string> configs{""};
-    Luau::DenseHashMap<std::string, std::string> modules{""};
+    Luau::DenseHashMap<std::string, std::string> configs;
+    Luau::DenseHashMap<std::string, std::string> modules;
     configs[".luaurc"] = "{}";
     modules["first.luau"] = "one";
     modules["second.luau"] = "two";
